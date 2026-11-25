@@ -4,8 +4,8 @@
 
 #define VEHICLE_START_DELAY_MS      2000U // 2s后启用开车条件判断
 #define VEHICLE_PARKING_ARM_DELAY_MS 5000U // 5s后启用停车条件判断
-#define VEHICLE_PARKING_DEBOUNCE_MS 10U // 停车条件消抖时间
-#define VEHICLE_START_DEBOUNCE_MS   20U // 开车条件消抖时间
+#define VEHICLE_PARKING_DEBOUNCE_MS  0U// 停车条件消抖时间
+#define VEHICLE_START_DEBOUNCE_MS   10U // 开车条件消抖时间
 
 void VehicleController_Init(VehicleController *controller, BoardMotor_t motor_id,
                             MotorSpeedConsumer speed_consumer,
@@ -78,8 +78,8 @@ void VehicleController_periodic(VehicleController *controller, uint32_t now,
         if ((uint32_t)(now - controller->state_started_at) >=
             VEHICLE_PARKING_ARM_DELAY_MS)
         {
-            VehicleCommand_Arm(&controller->stop_command, stop_condition,
-                               VEHICLE_PARKING_DEBOUNCE_MS, now);
+            VehicleCommand_Arm(&controller->stop_command, 0U,
+                               VEHICLE_PARKING_DEBOUNCE_MS , now);
             controller->state = PARKING_ARMED;
         }
         break;

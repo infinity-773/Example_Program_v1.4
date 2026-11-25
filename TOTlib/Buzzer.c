@@ -41,6 +41,12 @@ void TIM3_IRQHandler(void)
     {
         __HAL_TIM_CLEAR_FLAG(&htim3, TIM_FLAG_UPDATE);
 
+        /* 关闭后可能仍有挂起的中断，不能再把输出拉起 */
+        if (!s_enabled)
+        {
+            return;
+        }
+
         s_high = (uint8_t)!s_high;
         PWM_SetPin(s_pin, s_high ? (int32_t)buzzerDuty() : 0);
     }

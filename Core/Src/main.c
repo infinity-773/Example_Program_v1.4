@@ -86,7 +86,7 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 //转向相关定义
-#define Steer_PWM_Center        747U
+#define Steer_PWM_Center        730U
 #define Steer_PWM_Limit_Lift    (Steer_PWM_Center - 155)//616
 #define Steer_PWM_Limit_Right   (Steer_PWM_Center + 155)//872
 #define LOST_THRESHOLD_LEFT     400U //TODO
@@ -149,7 +149,7 @@ float rawErr = 0;                                           //原值->差比和
 static float pidOut = 0;                                           // 当前误差值(-1~1)
 float posErr = 0;                                           // 误差值转化为位置值(+-130)
 static float kv  = 0;
-uint16_t steerOutput = 747U;                                // 转向 PWM 输出值
+uint16_t steerOutput = Steer_PWM_Center;                                // 转向 PWM 输出值
 static float kp = 0.0f; 
 static float ki = 0.0f;  
 static float kd = 0.0f;
@@ -161,10 +161,10 @@ static PID_TypeDef PID = {
   .outMaxABS = 1000.0f
 };
 static const PID_Map PIDMap = {
-    .KpMin = 4.0f,
+    .KpMin = 2.5f,
     .KiMin = 0.0f,
     .KdMin = 0.0f,
-    .KpMax = 250.0f,
+    .KpMax = 160.0f,
     .KiMax = 0.0f,
     .KdMax = 0.0f
 };       
@@ -348,6 +348,8 @@ static void SteeringControlUpdate(void)
   }
 
   steerOutput = Steer_PWM_Center + (int16_t)posErr;
+  //steerOutput = Steer_PWM_Center;
+  
   steerOutput = Data_Limit(steerOutput, Steer_PWM_Limit_Lift, Steer_PWM_Limit_Right);
 }
 
@@ -374,7 +376,7 @@ static void updateADC(void){
 /*currErr: 0------------0.06-----------0.5--------------1*/
 /*s      : 0-------------0----0~1线性---1----------------1*/
 static void updatePID_TOT(void){
-  s = TOT_normalize(fabs(currErr) , 0.1 , 0.6);
+  s = TOT_normalize(fabs(currErr) , 0.23 , 0.6);
   s = clampf(s , 0.0f , 1.0f);
   kp = lerp(PIDMap.KpMin , PIDMap.KpMax , s);
   kd = lerp(PIDMap.KdMin , PIDMap.KdMax , s);
@@ -395,14 +397,18 @@ static int16_t calculateDriveSpeed(void)
 {
   if (Switch_GetState_Index(Switch_Index_1))
   {
-    return 400 +420 * kv * kv ; //820
+    return 250 + 350 * kv + 500 *kv * kv ; //1100
   }
 
   if(Switch_GetState_Index(Switch_Index_2)){
-    return 380 + 400 *kv *kv; //780
+    return 250 + 300 * kv + 450 *kv * kv ; //1000
   }
 
-  return 360 + 380 * kv * kv ; //740
+  if(Switch_GetState_Index(Switch_Index_3)){
+    return 400 + 200 * kv + 200 *kv * kv ; //800
+  }
+
+  return 360 + 380 * kv ; //740
 }
 
 static uint8_t MotorEnableIsOn(void)
@@ -436,15 +442,23 @@ static uint8_t StopConditionIsOn(void)
   return (MagnetSensorIsActive() || InfraredSensorIsActive()) ? 1U : 0U;
 }
 
-static void buzzWhenStop(uint16_t now){
-  static uint16_t buzzStartTime = 0U;
-  if (buzzStartTime == 0U)
+static void buzzWithTime(uint32_t now, uint32_t ms, uint8_t trigger)
+{
+  static uint8_t active = 0U;
+  static uint8_t lastTrigger = 0U;
+  static uint32_t buzzStartTime;
+
+  if (trigger && !lastTrigger && !active)
   {
     buzzStartTime = now;
+    active = 1U;
     Buzzer_SetVolume(50);
   }
-  else if ((now - buzzStartTime) >= 4000U) // Buzz duration
+  lastTrigger = trigger;
+
+  if (active && (uint32_t)(now - buzzStartTime) >= ms)
   {
+    active = 0U;
     Buzzer_SetVolume(0);
   }
 }
@@ -487,7 +501,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
       updateSpeed();
       VehicleController_periodic(&Vehicle, HAL_GetTick(), calculateDriveSpeed(),
                  StartConditionIsOn(), StopConditionIsOn());
-      buzzWhenStop(HAL_GetTick());
+      buzzWithTime(HAL_GetTick(), 3500U,
+                   (StopConditionIsOn() && Wheel_Left_Speed != 0) ? 1U : 0U);
       //PWM_SetPin(PIN_PB0, steerOutput);
     }
   }
