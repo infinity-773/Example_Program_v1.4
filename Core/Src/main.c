@@ -89,12 +89,15 @@
 #define Steer_PWM_Center        730U
 #define Steer_PWM_Limit_Lift    (Steer_PWM_Center - 155)//616
 #define Steer_PWM_Limit_Right   (Steer_PWM_Center + 155)//872
-#define LOST_THRESHOLD_LEFT     400U //TODO
-#define LOST_THRESHOLD_RIGHT    400U //TODO
+#define LOST_THRESHOLD_LEFT     370U //TODO
+#define LOST_THRESHOLD_RIGHT    370U //TODO
+#define LOST_HYSTERESIS         50U
 #define LOST_DIFF_DEADBAND      20U
 #define DEADZONE                0.03
 #define ADCMIN                  0.0
 #define ADCMAX                  4095.0
+#define SPEED_ERROR_MIN         0.03f
+#define SPEED_ERROR_MAX         0.73f
 //干簧管相关定义
 #define MAGNET_SENSOR_PORT      GPIOC
 #define MAGNET_SENSOR_PIN       GPIO_PIN_6
@@ -105,6 +108,11 @@
 #define IR_ACTIVE_LEVEL         GPIO_PIN_RESET
 //蜂鸣器相关定义
 #define Buzzer_PWM_Pin          PIN_PB9
+//直线大加速
+#define STRAIGHT_BOOST_MS        500U
+//入弯限速
+#define CORNER_ENTRY_SPEED        0U
+#define CORNER_ENTRY_MS          300U
 
 /* USER CODE END PD */
 
@@ -149,11 +157,12 @@ float rawErr = 0;                                           //原值->差比和
 static float pidOut = 0;                                           // 当前误差值(-1~1)
 float posErr = 0;                                           // 误差值转化为位置值(+-130)
 static float kv  = 0;
+static float speedFactor = 0.0f;
 uint16_t steerOutput = Steer_PWM_Center;                                // 转向 PWM 输出值
 static float kp = 0.0f; 
 static float ki = 0.0f;  
 static float kd = 0.0f;
-float s =  0.0f;                                     //线性插值因子 && 速度因子
+float s =  0.0f;                                     //线性插值因子
 
 /*                                     全局常量定义                                          */
 static PID_TypeDef PID = {
@@ -161,10 +170,10 @@ static PID_TypeDef PID = {
   .outMaxABS = 1000.0f
 };
 static const PID_Map PIDMap = {
-    .KpMin = 2.5f,
+    .KpMin = 8.0f,
     .KiMin = 0.0f,
-    .KdMin = 0.0f,
-    .KpMax = 160.0f,
+    .KdMin = 1.0f,
+    .KpMax = 150.0f,
     .KiMax = 0.0f,
     .KdMax = 0.0f
 };       
@@ -227,6 +236,7 @@ int main(void)
 
   /* ADC 初始化 */
   ADC_Init();
+
   VehicleController_Init(&Vehicle, MOTOR_MAIN, Motor_SetSpeed, MotorEnableIsOn);
   Background_LastTick = HAL_GetTick();
   HAL_TIM_Base_Start_IT(&htim8);   // 转向控制节拍 200 Hz
@@ -316,34 +326,43 @@ void SystemClock_Config(void)
 /* USER CODE BEGIN 4 */
 static void SteeringControlUpdate(void)
 {
-  uint8_t leftLost = AD_Left < LOST_THRESHOLD_LEFT;
-  uint8_t rightLost = AD_Right < LOST_THRESHOLD_RIGHT;
+  static uint8_t leftLost = 0U;
+  static uint8_t rightLost = 0U;
+  static uint8_t bothLost = 0U;
 
-  if (leftLost && !rightLost)
+  leftLost = AD_Left < (leftLost ? LOST_THRESHOLD_LEFT + LOST_HYSTERESIS : LOST_THRESHOLD_LEFT);
+  rightLost = AD_Right < (rightLost ? LOST_THRESHOLD_RIGHT + LOST_HYSTERESIS : LOST_THRESHOLD_RIGHT);
+
+  if (leftLost && rightLost)
+  {
+    if (!bothLost)
+    {
+      int32_t leftDeficit = (int32_t)LOST_THRESHOLD_LEFT - AD_Left;
+      int32_t rightDeficit = (int32_t)LOST_THRESHOLD_RIGHT - AD_Right;
+
+      if (leftDeficit > rightDeficit + LOST_DIFF_DEADBAND)
+      {
+        steerOutput = Steer_PWM_Limit_Right;
+      }
+      else if (rightDeficit > leftDeficit + LOST_DIFF_DEADBAND)
+      {
+        steerOutput = Steer_PWM_Limit_Lift;
+      }
+    }
+    bothLost = 1U;
+    return;
+  }
+
+  bothLost = 0U;
+  if (leftLost)
   {
     steerOutput = Steer_PWM_Limit_Right;
     return;
   }
 
-  if (rightLost && !leftLost)
+  if (rightLost)
   {
     steerOutput = Steer_PWM_Limit_Lift;
-    return;
-  }
-
-  if (leftLost && rightLost)
-  {
-    int32_t leftDeficit = (int32_t)LOST_THRESHOLD_LEFT - AD_Left;
-    int32_t rightDeficit = (int32_t)LOST_THRESHOLD_RIGHT - AD_Right;
-
-    if (leftDeficit > rightDeficit + LOST_DIFF_DEADBAND)
-    {
-      steerOutput = Steer_PWM_Limit_Right;
-    }
-    else if (rightDeficit > leftDeficit + LOST_DIFF_DEADBAND)
-    {
-      steerOutput = Steer_PWM_Limit_Lift;
-    }
     return;
   }
 
@@ -370,13 +389,15 @@ static void updateADC(void){
 
   applyDeadZone(&currErr , DEADZONE);
   applyDeadZone(&rawErr , DEADZONE);
+  speedFactor = clampf(TOT_normalize(fabsf(currErr), SPEED_ERROR_MIN,
+                                    SPEED_ERROR_MAX), 0.0f, 1.0f);
 }
 
 
 /*currErr: 0------------0.06-----------0.5--------------1*/
 /*s      : 0-------------0----0~1线性---1----------------1*/
 static void updatePID_TOT(void){
-  s = TOT_normalize(fabs(currErr) , 0.23 , 0.6);
+  s = TOT_normalize(fabs(currErr) , 0.3 , 0.6);
   s = clampf(s , 0.0f , 1.0f);
   kp = lerp(PIDMap.KpMin , PIDMap.KpMax , s);
   kd = lerp(PIDMap.KdMin , PIDMap.KdMax , s);
@@ -389,19 +410,19 @@ static void updatePID_TOT(void){
 
 static void updateSpeed(void){
     // set lower speed when rotating
-  kv = 1 - s;
+  kv = 1.0f - speedFactor;
 }
 
 
-static int16_t calculateDriveSpeed(void)
+static int16_t calculateBaseSpeed(void) //长直到最快速度
 {
   if (Switch_GetState_Index(Switch_Index_1))
   {
-    return 250 + 350 * kv + 500 *kv * kv ; //1100
+    return 700 + 500 * kv ; //1200
   }
 
   if(Switch_GetState_Index(Switch_Index_2)){
-    return 250 + 300 * kv + 450 *kv * kv ; //1000
+    return 300 + 300 * kv + 300 *kv * kv ; //900
   }
 
   if(Switch_GetState_Index(Switch_Index_3)){
@@ -409,6 +430,77 @@ static int16_t calculateDriveSpeed(void)
   }
 
   return 360 + 380 * kv ; //740
+}
+static int16_t getStateSpeed(int state) //长直到最小速度
+{
+  if (state == 1)
+  {
+    return 400 + 800 * kv ; //1100
+  }
+
+  if(state == 2){
+    return 450 + 450 *kv ; //700
+  }
+
+  if(state == 3){
+    return 400 + 200 * kv + 200 *kv * kv ; //800
+  }
+  if(state == 4){
+    return 360 + 380 * kv ; //740
+  }
+  return 360 + 380 * kv ; //740
+}
+
+static int16_t calculateDriveSpeed(void)
+{
+  static uint8_t lastSteering = 0U;
+  static uint32_t straightSince = 0U;
+  static uint32_t entryStart = 0U;
+  static uint8_t entryActive = 0U;
+  uint32_t tick = HAL_GetTick();
+  uint8_t motorEnabled = MotorEnableIsOn();
+  uint8_t isSteering;
+
+  if (!motorEnabled || (Vehicle.state != DRIVING_UNARMED &&
+                        Vehicle.state != PARKING_ARMED))
+  {
+    lastSteering = 0U;
+    straightSince = tick;
+    entryStart = tick;
+    entryActive = 0U;
+    return motorEnabled ? calculateBaseSpeed() : 0;
+  }
+
+  isSteering = speedFactor > 0.6f;
+
+  // 转弯结束的瞬间开始计时
+  if (isSteering == 0U && lastSteering == 1U)
+  {
+    straightSince = tick;
+  }
+
+  if (isSteering == 1U && lastSteering == 0U && !entryActive)
+  {
+    entryActive = 1U;
+    entryStart = tick;
+  }
+  lastSteering = isSteering;
+
+  if (entryActive)
+  {
+    if ((uint32_t)(tick - entryStart) < CORNER_ENTRY_MS)
+    {
+      return CORNER_ENTRY_SPEED;
+    }
+    entryActive = 0U;
+  }
+
+  // 长直线加速最多持续 STRAIGHT_BOOST_MS
+  if (isSteering == 0U && (uint32_t)(tick - straightSince) > STRAIGHT_BOOST_MS)
+  {
+    return getStateSpeed(2);
+  }
+  return calculateBaseSpeed();
 }
 
 static uint8_t MotorEnableIsOn(void)
