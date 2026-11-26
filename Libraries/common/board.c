@@ -1,8 +1,6 @@
 #include "board.h"
 #include "Fun.h"
 
-#define MOTOR_PWM_FULL_SCALE    (4800)
-
 static const ADC_Channel_enum s_adc_map[PIN_ADC_COUNT] =
 {
     [PIN_PA4] = ADC1_CH04_PA4,
@@ -54,13 +52,12 @@ static const GpioHw_t s_gpio[PIN_GPIO_COUNT] =
 typedef struct
 {
     BoardPwmPin_t pwm_pin;
-    GPIO_TypeDef *dir_port;
-    uint16_t      dir_pin;
+    uint32_t *reverse_pwm;
 } MotorHw_t;
 
 static const MotorHw_t s_motor[MOTOR_COUNT] =
 {
-    [MOTOR_MAIN]  = { PIN_PB7, Motor_DIR_GPIO_Port,  Motor_DIR_Pin  },
+    [MOTOR_MAIN]  = { PIN_PB7, PWM_TIM3_CH2_A7 },
 };
 
 uint16_t ADC_ReadPin(BoardAdcPin_t pin)
@@ -121,9 +118,6 @@ void Motor_DriverEnable(uint8_t on)
 
 void Motor_SetSpeed(BoardMotor_t motor, int16_t speed)
 {
-    uint16_t pwm;
-    GPIO_PinState dir;
-
     if (motor >= MOTOR_COUNT)
     {
         return;
@@ -133,15 +127,12 @@ void Motor_SetSpeed(BoardMotor_t motor, int16_t speed)
 
     if (speed >= 0)
     {
-        pwm = (uint16_t)speed;
-        dir = GPIO_PIN_RESET;
+        PWM_SetDuty(s_motor[motor].reverse_pwm, 0);
+        PWM_SetPin(s_motor[motor].pwm_pin, speed);
     }
     else
     {
-        pwm = (uint16_t)(-speed);
-        dir = GPIO_PIN_SET;
+        PWM_SetPin(s_motor[motor].pwm_pin, 0);
+        PWM_SetDuty(s_motor[motor].reverse_pwm, -speed);
     }
-
-    PWM_SetPin(s_motor[motor].pwm_pin, pwm);
-    HAL_GPIO_WritePin(s_motor[motor].dir_port, s_motor[motor].dir_pin, dir);
 }

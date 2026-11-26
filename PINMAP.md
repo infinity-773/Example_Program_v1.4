@@ -12,15 +12,16 @@ MCU: STM32F103RCT6 (LQFP64)，SYSCLK 72 MHz，定时器时钟均为 72 MHz。
 | 定时器 | 分频 / 重装 | 频率 | 通道 | 引脚 | 用途 |
 |---|---|---|---|---|---|
 | TIM1 | 0 / 4799 | 15 kHz | CH4 | PA11 | LED_1 呼吸灯 |
-| TIM3 | 143 / 9999 | 2.5 kHz 音频节拍 (`Buzzer_Init` 改写重装值) | 无 | 无 | 蜂鸣器音频节拍 (`Buzzer.c`)，更新中断优先级 2 |
-| TIM4 | 0 / 4799 | 15 kHz | CH2 | PB7 | 电机 PWM |
-| TIM4 |  |  | CH4 | PB9 | 蜂鸣器 15 kHz 载波，由 TIM3 中断门控成音频 (`Buzzer.c`) |
+| TIM2 | 143 / 9999 | 2.5 kHz 音频节拍 (`Buzzer_Init` 改写重装值) | 无 | 无 | 蜂鸣器音频节拍 (`Buzzer.c`)，更新中断优先级 2 |
+| TIM3 | 0 / 4799 | 15 kHz | CH2 | PB5 | 电机反转 PWM |
+| TIM4 | 0 / 4799 | 15 kHz | CH2 | PB7 | 电机正转 PWM |
+| TIM4 |  |  | CH4 | PB9 | 蜂鸣器 15 kHz 载波，由 TIM2 中断门控成音频 (`Buzzer.c`) |
 | TIM5 | 143 / 10000 | 约 50 Hz | CH4 | PA3 | 转向舵机 |
 | TIM6 | 71 / 65535 | 1 MHz 自由计数 | 无 | 无 | PPM 遥控脉宽测量 (`RC_Init` 置 CEN) |
 | TIM7 | 71 / 999 | 1 kHz | 无 | 无 | HAL 时基，兼做车辆控制节拍 |
 | TIM8 | 71 / 4999 | 200 Hz (5 ms) | 无 | 无 | 转向控制节拍，更新中断优先级 1 |
 
-TIM2 仅保留基础初始化，没有通道和引脚，因为模板库 `PWM_Init` 引用 `htim2`。TIM7 不在 `tim.c` 中，它由 `Core/Src/stm32f1xx_hal_timebase_tim.c` 的 `HAL_InitTick` 配置并启动。
+TIM2 没有输出引脚，用作蜂鸣器音频节拍。TIM7 不在 `tim.c` 中，它由 `Core/Src/stm32f1xx_hal_timebase_tim.c` 的 `HAL_InitTick` 配置并启动。
 
 TIM8 更新中断 (`TIM8_UP_IRQHandler`)，每 5 ms：采样 ADC、跑 PID、更新转向 PWM。在 `main` 的 `USER CODE BEGIN 2` 中用 `HAL_TIM_Base_Start_IT` 启动。
 
@@ -28,7 +29,7 @@ TIM7 回调：每 10 ms 跑 `VehicleController_periodic`。
 
 中断优先级 (数字越小越高)：EXTI3 (PPM) 0 > TIM8 (转向) 1 > TIM7 (时基、车辆控制) 15。
 
-TIM3、TIM5 的计数单位是 2 us，转向中心值 747 约 1.49 ms。TIM4 满量程 4800，`Motor_SetSpeed` 限幅 ±4000。
+TIM2、TIM5 的计数单位是 2 us，转向中心值 747 约 1.49 ms。TIM3、TIM4 满量程 4800，`Motor_SetSpeed` 限幅 ±4000。
 
 ## 2. 引脚
 
@@ -45,8 +46,8 @@ TIM3、TIM5 的计数单位是 2 us，转向中心值 747 约 1.49 ms。TIM4 满
 | PA15 | 输出 | LED_2，跟随 Switch_2 |
 | PB0 | 未使用 | 原 TIM3_CH3 舵机备用接口(判定损坏) |
 | PB3 | 输出 | LED_4，跟随 Switch_4 |
-| PB5 | 输出 | 电机方向，普通 GPIO (模板库通用 GPIO 表中的引脚) |
-| PB7 | AF PP, TIM4_CH2 | 电机 PWM |
+| PB5 | AF PP, TIM3_CH2 (部分重映射) | 电机反转 PWM |
+| PB7 | AF PP, TIM4_CH2 | 电机正转 PWM |
 | PB9 | AF PP, TIM4_CH4 | 蜂鸣器 |
 | PB15 | 输入上拉 | 红外传感器 (`IR_SENSOR_PIN`)，低电平触发停车 |
 | PC3 | EXTI 下降沿, EXTI3 | 遥控 PPM 输入 |
@@ -76,7 +77,7 @@ USART3 已移除。
 
 ## 4. 与模板库定义不一致的地方
 
-1. **右电机**：`board.c` 中的右电机已删除，`BoardMotor_t` 只剩 `MOTOR_MAIN` (PB7 PWM + PB5 方向)。PB6、PB8 空闲，PB9 用作蜂鸣器。
+1. **右电机**：`board.c` 中的右电机已删除，`BoardMotor_t` 只剩 `MOTOR_MAIN` (PB7 正转 PWM + PB5 反转 PWM)。PB6、PB8 空闲，PB9 用作蜂鸣器。
 2. **ADC 枚举**：`adc.h` 里的 `ADC_Channel_enum` 仍保留 6 项以满足 `board.c`，但只有前两项 (PA4、PC5) 有数据，其余通道的 `ADC_GetValue_Channel` 返回 0。
 3. **PA11 呼吸灯**：`PWM_BreathDuty` 最大 8000，而重装值只有 4799，超出部分表现为常亮。
 4. **蜂鸣器频率**：TIM4 为 15 kHz，音量由占空比控制，适合有源蜂鸣器；无源蜂鸣器需要另设频率。
