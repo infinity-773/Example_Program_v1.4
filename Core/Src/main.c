@@ -89,8 +89,8 @@
 #define Steer_PWM_Center        730U
 #define Steer_PWM_Limit_Lift    (Steer_PWM_Center - 155)//616
 #define Steer_PWM_Limit_Right   (Steer_PWM_Center + 155)//872
-#define LOST_THRESHOLD_LEFT     385U //TODO
-#define LOST_THRESHOLD_RIGHT    385U //TODO
+#define LOST_THRESHOLD_LEFT     350U //TODO
+#define LOST_THRESHOLD_RIGHT    350U //TODO
 #define LOST_HYSTERESIS         20U
 #define LOST_DIFF_DEADBAND      20U
 #define DEADZONE                0.10
@@ -109,9 +109,9 @@
 //蜂鸣器相关定义
 #define Buzzer_PWM_Pin          PIN_PB9
 //直线大加速
-#define STRAIGHT_BOOST_MS        700U
+#define STRAIGHT_BOOST_MS        600U
 //入弯限速
-#define CORNER_ENTRY_SPEED        -200
+#define CORNER_ENTRY_SPEED        -500
 #define CORNER_ENTRY_MS          200U
 #define CORNER_EXIT_DEBOUNCE_MS  10U
 
@@ -171,9 +171,9 @@ static PID_TypeDef PID = {
   .outMaxABS = 1000.0f
 };
 static const PID_Map PIDMap = {
-    .KpMin = 40.0f,
+    .KpMin = 50.0f,
     .KiMin = 0.0f,
-    .KdMin = 5.0f,
+    .KdMin = 12.0f,
     .KpMax = 160.0f,
     .KiMax = 0.0f,
     .KdMax = 10.0f
@@ -398,7 +398,7 @@ static void updateADC(void){
 /*currErr: 0------------0.06-----------0.5--------------1*/
 /*s      : 0-------------0----0~1线性---1----------------1*/
 static void updatePID_TOT(void){
-  s = TOT_normalize(fabs(currErr) , 0.50 , 0.60);
+  s = TOT_normalize(fabs(currErr) , 0.50 , 0.70);
   s = clampf(s , 0.0f , 1.0f);
   kp = lerp(PIDMap.KpMin , PIDMap.KpMax , s);
   kd = lerp(PIDMap.KdMin , PIDMap.KdMax , s);
@@ -440,7 +440,7 @@ static int16_t getStateSpeed(int state) //长直到最小速度
   }
 
   if(state == 2){
-    return 500 + 500 *kv ; //700
+    return 400 + 400 *kv ; //800
   }
 
   if(state == 3){
@@ -478,7 +478,7 @@ static int16_t calculateDriveSpeed(void)
     return motorEnabled ? calculateBaseSpeed() : 0;
   }
 
-  isSteering = Debouncer_calc(&steeringDebouncer, speedFactor > 0.6f, tick);
+  isSteering = Debouncer_calc(&steeringDebouncer, speedFactor > 0.65f, tick);
 
   // 转弯结束的瞬间开始计时
   if (isSteering == 0U && lastSteering == 1U)
