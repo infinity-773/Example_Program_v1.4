@@ -111,7 +111,9 @@
 //直线大加速
 #define STRAIGHT_BOOST_MS        600U
 //入弯限速
-#define CORNER_ENTRY_SPEED        -500
+#define CORNER_BRAKE_MIN          300
+#define CORNER_BRAKE_MAX          700
+#define CORNER_BRAKE_FULL_MS      600U
 #define CORNER_ENTRY_MS          200U
 #define CORNER_EXIT_DEBOUNCE_MS  10U
 
@@ -462,6 +464,7 @@ static int16_t calculateDriveSpeed(void)
   static uint32_t straightSince = 0U;
   static uint32_t entryStart = 0U;
   static uint8_t entryActive = 0U;
+  static int16_t entrySpeed = 0;
   uint32_t tick = HAL_GetTick();
   uint8_t motorEnabled = MotorEnableIsOn();
   uint8_t isSteering;
@@ -488,6 +491,9 @@ static int16_t calculateDriveSpeed(void)
 
   if (isSteering == 1U && lastSteering == 0U && !entryActive)
   {
+    float straightRatio = clampf((float)(uint32_t)(tick - straightSince) /
+                                 CORNER_BRAKE_FULL_MS, 0.0f, 1.0f);
+    entrySpeed = -(int16_t)lerp(CORNER_BRAKE_MIN, CORNER_BRAKE_MAX, straightRatio);
     entryActive = 1U;
     entryStart = tick;
   }
@@ -497,7 +503,7 @@ static int16_t calculateDriveSpeed(void)
   {
     if ((uint32_t)(tick - entryStart) < CORNER_ENTRY_MS)
     {
-      return CORNER_ENTRY_SPEED;
+      return entrySpeed;
     }
     entryActive = 0U;
   }
